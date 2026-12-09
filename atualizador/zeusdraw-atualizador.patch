@@ -1,0 +1,373 @@
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1305,6 +1305,12 @@
+ checksum = "c6e8948ce679d00a02a94739ea185595dca7118ed04feb991127e443bd3d761f"
+ 
+ [[package]]
++name = "fastrand"
++version = "2.5.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
++
++[[package]]
+ name = "fax"
+ version = "0.2.7"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -4277,6 +4283,19 @@
+ checksum = "55937e1799185b12863d447f42597ed69d9928686b8d88a1df17376a097d8369"
+ 
+ [[package]]
++name = "tempfile"
++version = "3.27.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
++dependencies = [
++ "fastrand",
++ "getrandom 0.4.3",
++ "once_cell",
++ "rustix 1.1.5",
++ "windows-sys 0.61.2",
++]
++
++[[package]]
+ name = "termcolor"
+ version = "1.4.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -4422,9 +4441,9 @@
+ 
+ [[package]]
+ name = "tokio"
+-version = "1.53.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "e95f91fcc7a621e8b030f6aa23c71fe9838ae2fb4d8118b75602a328f5144044"
++version = "1.54.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3"
+ dependencies = [
+  "pin-project-lite",
+ ]
+@@ -4514,11 +4533,13 @@
+  "qrcode-generator",
+  "raw-window-handle",
+  "rfd",
++ "ring",
+  "roxmltree 0.21.1",
+  "rqrr",
+  "serde",
+  "serde_json",
+  "sha2 0.10.9",
++ "tempfile",
+  "tiff",
+  "tiny-skia",
+  "tracedraw-cdr",
+--- a/apps/tracedraw/Cargo.toml
++++ b/apps/tracedraw/Cargo.toml
+@@ -135,6 +135,8 @@
+ # Where the pointer is while files are dragged over the window: the
+ # system drag sends no pointer moves (#1142).
+ [target.'cfg(windows)'.dependencies]
++ring = "=0.17.14"
++tempfile = "=3.27.0"
+ # The spell checker of Windows (COM, #1405).
+ windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_System_Com", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Registry", "Win32_System_LibraryLoader", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_UI_Shell"] }
+ # The window's message hook: characters input methods send that the
+--- a/apps/tracedraw/build.rs
++++ b/apps/tracedraw/build.rs
+@@ -22,6 +22,10 @@
+         }
+         res.set_icon("../../assets/icon/zeusdraw.ico");
+         res.set("ProductName", "ZeusDraw");
++        res.set_version_info(winresource::VersionInfo::PRODUCTVERSION, (59u64 << 32) | 8);
++        res.set_version_info(winresource::VersionInfo::FILEVERSION, (59u64 << 32) | 8);
++        res.set("ProductVersion", "0.59.0.8");
++        res.set("FileVersion", "0.59.0.8");
+         res.set("FileDescription", "ZeusDraw — editor vetorial");
+         res.set("CompanyName", "SUBLIMArt");
+         res.set(
+--- a/apps/tracedraw/src/app.rs
++++ b/apps/tracedraw/src/app.rs
+@@ -2119,6 +2119,8 @@
+     pub updates: crate::updates::Checker,
+     /// Help > Updates, Install: an AppImage replaced in place.
+     pub installer: crate::updates::Installer,
++    #[cfg(windows)]
++    pub(crate) zeus_updater: crate::zeus_update::Runtime,
+     /// The update notice was closed with its cross, for this session.
+     pub update_card_hidden: bool,
+     /// The version whose finished download the card already came back
+@@ -4060,6 +4062,8 @@
+             highlight_whats_new: false,
+             updates: Default::default(),
+             installer: Default::default(),
++            #[cfg(windows)]
++            zeus_updater: Default::default(),
+             update_card_hidden: false,
+             update_card_done: String::new(),
+             recent_thumbs: Default::default(),
+--- a/apps/tracedraw/src/lib.rs
++++ b/apps/tracedraw/src/lib.rs
+@@ -378,6 +378,8 @@
+ mod tracecut_send;
+ mod ui;
+ mod updates;
++#[cfg(windows)]
++mod zeus_update;
+ mod upscale;
+ #[cfg(not(target_arch = "wasm32"))]
+ mod upscale_net;
+@@ -1459,6 +1461,8 @@
+             // the settings and the session are written.
+             #[cfg(not(target_arch = "wasm32"))]
+             app.installer.run_pending();
++            #[cfg(windows)]
++            { let clean = !app.has_unsaved(); app.zeus_updater.finish(clean); }
+         }
+     }
+ }
+--- a/apps/tracedraw/src/ui/menus.rs
++++ b/apps/tracedraw/src/ui/menus.rs
+@@ -6924,6 +6924,11 @@
+         app.settings.save();
+     }
+     sep(ui);
++    #[cfg(windows)]
++    if ui.button("Verificar atualizações…").clicked() {
++        ui.close();
++        app.zeus_updater.check(ui.ctx(), true);
++    }
+     if crate::brand_config::UPSTREAM_UPDATES && item(ui, "menu.help.updates", "", true) {
+         app.check_for_updates(Some(ui.ctx().clone()));
+     }
+--- a/apps/tracedraw/src/ui/mod.rs
++++ b/apps/tracedraw/src/ui/mod.rs
+@@ -570,6 +570,13 @@
+     };
+     set_window_title(&ctx, format!("ZeusDraw - {doc_name}"));
+ 
++    #[cfg(windows)]
++    {
++        let clean = !app.has_unsaved() && app.saving.is_none() && app.exporting.is_none()
++            && matches!(app.dialog, crate::ui::dialogs::Dialog::None);
++        app.zeus_updater.show(&ctx, clean, true);
++    }
++
+     // Leaving the page with unsaved drawings: the browser asks first.
+     #[cfg(target_arch = "wasm32")]
+     crate::web::backups::set_unsaved(app.has_unsaved());
+--- /dev/null
++++ b/apps/tracedraw/src/zeus_update.rs
+@@ -0,0 +1,214 @@
++//! Signed, opt-in updates for the per-user Windows installer.
++use ring::{digest, signature};
++use serde::Deserialize;
++use std::{fs::{File, OpenOptions}, io::{Read, Write}, os::windows::fs::OpenOptionsExt, path::PathBuf,
++    process::Command, sync::mpsc::{self, Receiver, TryRecvError}, time::Duration};
++
++const LATEST: &str = "https://github.com/Adonias864/zeusdraw/releases/latest/download";
++const BASE: &str = "https://github.com/Adonias864/zeusdraw/releases/download";
++const ASSET: &str = "ZeusDraw-ZeusLaser-PNG-Windows-x64.exe";
++const PUBLIC_KEY: [u8; 32] = [30,164,185,181,57,82,230,173,121,12,46,223,94,158,39,4,193,88,159,9,17,228,239,46,179,130,233,23,53,244,184,91];
++const MANIFEST: &str = "zeusdraw-update-v1.json";
++pub(crate) const VERSION: &str = "0.59.0.8";
++
++fn version(v: &str) -> Option<[u16; 4]> {
++    let mut values = [0u16; 4];
++    let mut parts = v.split('.');
++    for i in &mut values {
++        let p = parts.next()?;
++        if p.is_empty() || (p.len() > 1 && p.starts_with('0')) || !p.bytes().all(|b| b.is_ascii_digit()) {
++            return None;
++        }
++        *i = p.parse().ok()?;
++    }
++    parts.next().is_none().then_some(values)
++}
++
++fn agent(seconds: u64) -> ureq::Agent {
++    ureq::Agent::config_builder()
++        .timeout_global(Some(Duration::from_secs(seconds)))
++        .timeout_recv_body(Some(Duration::from_secs(seconds)))
++        .https_only(true)
++        .max_redirects(4)
++        .user_agent("ZeusDraw/Windows-Update")
++        .build()
++        .into()
++}
++
++fn fetch_small(http: &ureq::Agent, url: &str, max: usize) -> Result<Vec<u8>, String> {
++    let response = http.get(url).call().map_err(|e| format!("Não foi possível consultar o GitHub: {e}"))?;
++    let mut bytes = Vec::new();
++    response.into_body().into_reader().take(max as u64 + 1)
++        .read_to_end(&mut bytes).map_err(|e| e.to_string())?;
++    if bytes.len() > max { return Err("Metadados de atualização grandes demais.".into()); }
++    Ok(bytes)
++}
++
++
++#[derive(Deserialize, Debug)]
++#[serde(deny_unknown_fields)]
++struct Manifest { schema: u8, product: String, platform: String, version: String, size: u64, sha256: String }
++
++fn check() -> Result<Option<Manifest>, String> {
++    let http = agent(20);
++    let raw = fetch_small(&http, &format!("{LATEST}/{MANIFEST}"), 4096)?;
++    let sig = fetch_small(&http, &format!("{LATEST}/{MANIFEST}.sig"), 64)?;
++    evaluate(&raw, &sig, &PUBLIC_KEY, VERSION)
++}
++fn evaluate(raw: &[u8], sig: &[u8], key: &[u8], current: &str) -> Result<Option<Manifest>, String> {
++    signature::UnparsedPublicKey::new(&signature::ED25519, key).verify(raw, sig)
++        .map_err(|_| "A assinatura da atualização é inválida.")?;
++    let m: Manifest = serde_json::from_slice(raw).map_err(|_| "Manifesto de atualização inválido.")?;
++    let newer = version(&m.version).ok_or("Número de versão inválido.")?;
++    let current = version(current).ok_or("Versão instalada inválida.")?;
++    if m.schema != 1 || m.product != "ZeusDraw" || m.platform != "windows-x64"
++        || m.size == 0 || m.size > 512 * 1024 * 1024
++        || m.sha256.len() != 64 || !m.sha256.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
++        return Err("Pacote incompatível com esta edição do ZeusDraw.".into());
++    }
++    Ok((newer > current).then_some(m))
++}
++
++fn install_root() -> Option<PathBuf> {
++    let dir = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Programs").join("ZeusDraw");
++    let expected = dir.join("ZeusDraw.exe").canonicalize().ok()?;
++    let running = std::env::current_exe().ok()?.canonicalize().ok()?;
++    (expected == running && dir.join("Desinstalar.exe").is_file()).then_some(dir)
++}
++pub(crate) fn installed() -> bool { install_root().is_some() }
++
++struct Verified { locked: File, folder: tempfile::TempDir, path: PathBuf }
++
++fn download(m: Manifest) -> Result<Verified, String> {
++    let root = install_root().ok_or("Atualização disponível só no ZeusDraw instalado.")?;
++    let folder = tempfile::Builder::new().prefix("Atualizacao-").tempdir_in(root).map_err(|e| e.to_string())?;
++    let path = folder.path().join(ASSET);
++    let source = format!("{BASE}/v{}/{ASSET}", m.version);
++    let response = agent(600).get(&source).call().map_err(|e| format!("Não foi possível baixar a atualização: {e}"))?;
++    let mut data = response.into_body().into_reader().take(m.size + 1);
++    let mut out = OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e| e.to_string())?;
++    if std::io::copy(&mut data, &mut out).map_err(|e| e.to_string())? != m.size {
++        return Err("O tamanho do instalador não confere.".into());
++    }
++    out.flush().map_err(|e| e.to_string())?;
++    drop(out);
++    // Deny writes/deletion between verification and CreateProcess.
++    let mut f = OpenOptions::new().read(true).share_mode(1).open(&path).map_err(|e| e.to_string())?;
++    if f.metadata().map_err(|e| e.to_string())?.len() != m.size { return Err("O tamanho do instalador não confere.".into()); }
++    let mut hash = digest::Context::new(&digest::SHA256);
++    let mut buf = vec![0; 128 * 1024];
++    loop {
++        let n = f.read(&mut buf).map_err(|e| e.to_string())?;
++        if n == 0 { break; }
++        hash.update(&buf[..n]);
++    }
++    if hash.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect::<String>() != m.sha256 { return Err("A integridade do instalador não confere.".into()); }
++    Ok(Verified { folder, path, locked: f })
++}
++
++fn background<T: Send + 'static>(ctx: &egui::Context, job: impl FnOnce() -> T + Send + 'static) -> Receiver<T> {
++    let (tx, rx) = mpsc::channel();
++    let ctx = ctx.clone();
++    std::thread::spawn(move || { let _ = tx.send(job()); ctx.request_repaint(); });
++    rx
++}
++
++enum State {
++    Idle, Checking(Receiver<Result<Option<Manifest>, String>>, bool), Available(Manifest),
++    Downloading(Receiver<Result<Verified, String>>), Ready(Verified), Current, Error(String),
++}
++pub(crate) struct Runtime { state: State, checked: bool, open: bool, armed: bool }
++impl Default for Runtime {
++    fn default() -> Self { Self { state: State::Idle, checked: false, open: false, armed: false } }
++}
++impl Runtime {
++    pub(crate) fn check(&mut self, ctx: &egui::Context, manual: bool) {
++        self.open |= manual;
++        self.checked = true;
++        if !installed() {
++            self.state = State::Error("Use o instalador oficial do ZeusDraw para habilitar a atualização pelo programa.".into());
++            return;
++        }
++        match &mut self.state {
++            State::Checking(_, show) => *show |= manual,
++            State::Downloading(_) | State::Ready(_) => {}
++            _ => self.state = State::Checking(background(ctx, check), manual),
++        }
++    }
++    pub(crate) fn show(&mut self, ctx: &egui::Context, clean: bool, auto: bool) {
++        if !self.checked && auto && installed() { self.check(ctx, false); }
++        match &self.state {
++            State::Checking(rx, manual) => {
++                let show = *manual;
++                match rx.try_recv() {
++                    Ok(Ok(Some(m))) => { self.state = State::Available(m); self.open = true; }
++                    Ok(Ok(None)) => self.state = State::Current,
++                    Ok(Err(e)) => { self.state = State::Error(e); self.open |= show; }
++                    Err(TryRecvError::Disconnected) => self.state = State::Error("A verificação foi interrompida.".into()),
++                    Err(TryRecvError::Empty) => {}
++                }
++            }
++            State::Downloading(rx) => match rx.try_recv() {
++                Ok(Ok(update)) => self.state = State::Ready(update),
++                Ok(Err(e)) => { self.state = State::Error(e); self.open = true; }
++                Err(TryRecvError::Disconnected) => { self.state = State::Error("O download foi interrompido.".into()); self.open = true; }
++                Err(TryRecvError::Empty) => {}
++            },
++            _ => {}
++        }
++        if !self.open { return; }
++        let mut open = true;
++        let mut accept = false;
++        let mut retry = false;
++        egui::Window::new("Atualizações do ZeusDraw").collapsible(false).resizable(false)
++            .open(&mut open).show(ctx, |ui| match &self.state {
++                State::Available(m) => {
++                    ui.heading(format!("ZeusDraw {}", m.version));
++                    ui.label(format!("Atualização verificada · {:.0} MB", m.size as f64 / 1_048_576.0));
++                    ui.hyperlink_to("Ver novidades", format!("https://github.com/Adonias864/zeusdraw/releases/tag/v{}", m.version));
++                    if !clean { ui.label("Salve os projetos abertos antes de atualizar."); }
++                    accept = ui.add_enabled(clean, egui::Button::new("Atualizar agora")).clicked();
++                    ui.label("Feche esta janela para deixar para depois.");
++                }
++                State::Checking(..) => { ui.spinner(); ui.label("Verificando novas versões…"); }
++                State::Downloading(_) => { ui.spinner(); ui.label("Baixando e verificando o instalador…"); }
++                State::Ready(_) => { ui.label("Atualização baixada. Salve os projetos para reiniciar."); }
++                State::Current => { ui.label("Você já tem a versão mais recente."); }
++                State::Error(e) => { ui.label(e); retry = ui.button("Verificar novamente").clicked(); }
++                State::Idle => { retry = ui.button("Verificar atualizações").clicked(); }
++            });
++        if !open && !self.armed {
++            self.state = State::Idle;
++            self.open = false;
++        } else if accept {
++            if let State::Available(m) = std::mem::replace(&mut self.state, State::Idle) {
++                self.state = State::Downloading(background(ctx, move || download(m)));
++            }
++        } else if retry { self.check(ctx, true); }
++        if matches!(self.state, State::Ready(_)) && clean && self.open && !self.armed {
++            self.armed = true;
++            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
++        }
++        if matches!(self.state, State::Checking(..) | State::Downloading(_)) {
++            ctx.request_repaint_after(Duration::from_millis(200));
++        }
++    }
++    pub(crate) fn finish(&mut self, clean: bool) {
++        if !(self.armed && clean) { return; }
++        let State::Ready(v) = std::mem::replace(&mut self.state, State::Idle) else { return };
++        let mut cmd = Command::new(&v.path);
++        cmd.args(["/S", "/ZeusDrawUpdate", &format!("/OldPid={}", std::process::id())]);
++        if std::env::args_os().any(|x| x == "--renderer=software") { cmd.arg("/SafeGpu"); }
++        let started = cmd.spawn();
++        drop(v.locked);
++        match started {
++            Ok(_) => { let _ = v.folder.keep(); }
++            Err(e) => {
++                log::error!("A instalação atual não mudou: {e}");
++                if let Some(root) = install_root() {
++                    let _ = std::fs::write(root.join("Falha-na-atualizacao.txt"), format!("A atualização não iniciou. Abra o ZeusDraw e tente novamente.\n{e}"));
++                }
++            }
++        }
++    }
++}
