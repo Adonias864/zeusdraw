@@ -40,6 +40,15 @@ jobs:
           $exe = "LaserGRBL-7.14.1/LaserGRBL/bin/Release/LaserGRBL.exe"
           if (!(Test-Path $exe)) { throw "Executável ausente" }
           Get-FileHash $exe -Algorithm SHA256
+      - name: Teste do fluxo via controlador virtual
+        shell: powershell
+        run: |
+          $bin = (Resolve-Path "LaserGRBL-7.14.1/LaserGRBL/bin/Release").Path
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:exe /platform:anycpu "/out:$bin/TestePerfis.exe" "/reference:$bin/LaserGRBL.exe" /reference:System.Windows.Forms.dll atualizador/teste-perfis.cs
+          if ($LASTEXITCODE) { throw "Falha compilando teste" }
+          & "$bin/TestePerfis.exe"
+          if ($LASTEXITCODE) { throw "Falha no teste do controlador virtual" }
       - name: Guardar apenas o executável de teste
         uses: actions/upload-artifact@v4
         with:

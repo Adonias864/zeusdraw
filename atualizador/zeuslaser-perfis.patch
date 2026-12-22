@@ -157,7 +157,7 @@
  		private void PromptForWiFi()
 --- a/LaserGRBL/Core/GrblCore.cs
 +++ b/LaserGRBL/Core/GrblCore.cs
-@@ -298,6 +298,115 @@
+@@ -298,6 +298,130 @@
  
  		protected TimeProjection mTP = new TimeProjection();
  		private MacStatus mMachineStatus = MacStatus.Disconnected;
@@ -205,13 +205,23 @@
 +            try
 +            {
 +                System.Diagnostics.Stopwatch timeout = System.Diagnostics.Stopwatch.StartNew();
++                int previousCount = -1;
++                long changedAt = 0;
 +                while (true)
 +                {
 +                    lock (this)
 +                    {
 +                        if (!IsConnected || MachineStatus != MacStatus.Idle || CurrentS != 0)
 +                            throw new InvalidOperationException("A máquina mudou de estado durante o ajuste.");
-+                        if (cmd.Status == GrblCommand.CommandStatus.ResponseGood && !HasPendingCommands()) break;
++                        if (received.Count != previousCount)
++                        {
++                            previousCount = received.Count;
++                            changedAt = timeout.ElapsedMilliseconds;
++                        }
++                        // Some simulations or controllers dispatch configuration lines
++                        // just after the acknowledgment. Read until the response settles.
++                        if (cmd.Status == GrblCommand.CommandStatus.ResponseGood && !HasPendingCommands()
++                            && (command != "$$" || (timeout.ElapsedMilliseconds - changedAt >= 300))) break;
 +                        if (cmd.Status == GrblCommand.CommandStatus.ResponseBad || cmd.Status == GrblCommand.CommandStatus.InvalidResponse)
 +                            throw new InvalidOperationException("A controladora recusou o comando de configuração.");
 +                    }
@@ -266,14 +276,19 @@
 +            lock (this)
 +            {
 +                if (!ZeusCanApplyYProfile) throw new InvalidOperationException("A máquina mudou de estado.");
-+                Configuration = current;
++                // The active GRBL connection already loaded its full configuration.
++                // Do not replace unrelated cached parameters with a partial response.
++                if (current.Count >= current.ExpectedCount)
++                    Configuration = current;
++                else
++                    Configuration.AddOrUpdate("$101=" + ZeusReadY(current).ToString(System.Globalization.CultureInfo.InvariantCulture));
 +                zeusProfilePending = false;
 +            }
 +        }
  
  		private float mCurF;
  		private float mCurS;
-@@ -496,6 +605,8 @@
+@@ -496,6 +620,8 @@
  				{
  					MacStatus oldStatus = mMachineStatus;
  					mMachineStatus = newStatus;
@@ -282,7 +297,7 @@
  
  					Logger.LogMessage("SetStatus", "Machine status [{0}]", mMachineStatus);
  					if (oldStatus == MacStatus.Connecting && newStatus == MacStatus.Disconnected)
-@@ -534,8 +645,9 @@
+@@ -534,8 +660,9 @@
  
  		private void RefreshConfigOnConnect()
  		{
@@ -294,7 +309,7 @@
  		}
  
  		internal virtual void SendHomingCommand()
-@@ -905,7 +1017,8 @@
+@@ -905,7 +1032,8 @@
  			catch (Exception ex) { Logger.LogMessage("Refresh Config", ex.Message); }
  
  			try { RefreshMachineInfo(); }
@@ -304,7 +319,7 @@
  		}
  
  		public virtual void RefreshMachineInfo()
-@@ -1463,7 +1576,12 @@
+@@ -1463,7 +1591,12 @@
  		public void EnqueueCommand(GrblCommand cmd)
  		{
  			lock (this)
@@ -318,7 +333,7 @@
  		}
  
  		public void Configure(ComWrapper.WrapperType wraptype, params object[] conf)
-@@ -1703,6 +1821,7 @@
+@@ -1703,6 +1836,7 @@
  		{
  			get
  			{
@@ -326,7 +341,7 @@
  				if (SupportTrueJogging)
  					return IsConnected && (MachineStatus == GrblCore.MacStatus.Idle || MachineStatus == GrblCore.MacStatus.Jog);
  				else
-@@ -2774,7 +2893,14 @@
+@@ -2774,7 +2908,14 @@
  						mTP.JobError(); //incrementa il contatore
  
  					if (pending.IsWriteEEPROM && pending.Status == GrblCommand.CommandStatus.ResponseGood)
@@ -342,7 +357,7 @@
  
  					//ripeti errori programma && non ho una coda (magari mi sto allineando per cambio conf buff/sync) && ho un errore && non l'ho già ripetuto troppe volte
  					if (InProgram && CurrentStreamingMode == StreamingMode.RepeatOnError && !HasPendingCommands() && pending.Status == GrblCommand.CommandStatus.ResponseBad && pending.RepeatCount < 3) //il comando eseguito ha dato errore
-@@ -3021,7 +3147,7 @@
+@@ -3021,7 +3162,7 @@
  		{ get { return !InProgram && !file.CheckInUse(false); } }
  
  		public bool CanSendFile
@@ -351,7 +366,7 @@
  
  		public bool CanAbortProgram
  		{ get { return IsConnected && HasProgram && (MachineStatus == MacStatus.Run || IsAnyHoldState(MachineStatus)) || !QueueEmpty; } }
-@@ -3033,13 +3159,13 @@
+@@ -3033,13 +3174,13 @@
  		{ get { return IsConnected && MachineStatus != MacStatus.Disconnected; } }
  
  		public bool CanSendManualCommand
