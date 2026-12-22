@@ -21,11 +21,12 @@ jobs:
           if ((Get-FileHash source.tar.gz -Algorithm SHA256).Hash.ToLowerInvariant() -ne "bbf19c1298fde71003d80acf13bdd503a28b91b3a97c8ad86ddeaf0191f11959") { throw "Fonte diferente da versão verificada" }
           tar -xzf source.tar.gz
           if ($LASTEXITCODE) { throw "Falha extraindo o código-fonte" }
+          python -c "from pathlib import Path; p=Path('atualizador/zeuslaser-perfis.patch'); p.write_bytes(p.read_bytes().replace(bytes([13,10]),bytes([10])))"
           Push-Location LaserGRBL-7.14.1
           git init --quiet
-          git apply --check ../atualizador/zeuslaser-perfis.patch
+          git -c core.autocrlf=false apply --check ../atualizador/zeuslaser-perfis.patch
           if ($LASTEXITCODE) { throw "Patch incompatível" }
-          git apply ../atualizador/zeuslaser-perfis.patch
+          git -c core.autocrlf=false apply ../atualizador/zeuslaser-perfis.patch
           if ($LASTEXITCODE) { throw "Falha aplicando patch" }
           Pop-Location
       - name: Compilar em Windows
