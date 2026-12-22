@@ -48,8 +48,12 @@ jobs:
           $testSrc=(Resolve-Path "atualizador/teste-perfis.cs").Path
           & $csc /nologo /target:exe /platform:anycpu "/out:$bin/TestePerfis.exe" "/reference:$bin/LaserGRBL.exe" /reference:System.Windows.Forms.dll "$testSrc"
           if ($LASTEXITCODE) { throw "Falha compilando teste" }
-          & "$bin/TestePerfis.exe"
-          if ($LASTEXITCODE) { throw "Falha no teste do controlador virtual" }
+          $logOut=Join-Path $env:RUNNER_TEMP "teste-perfis-out.txt"
+          $logErr=Join-Path $env:RUNNER_TEMP "teste-perfis-err.txt"
+          $process = Start-Process -FilePath "$bin/TestePerfis.exe" -PassThru -NoNewWindow -RedirectStandardOutput $logOut -RedirectStandardError $logErr
+          if (-not $process.WaitForExit(70000)) { $process.Kill(); Get-Content $logOut,$logErr; throw "Tempo limite do teste" }
+          Get-Content $logOut,$logErr
+          if ($process.ExitCode -ne 0) { throw "Falha no teste do controlador virtual" }
       - name: Guardar apenas o executável de teste
         uses: actions/upload-artifact@v4
         with:
