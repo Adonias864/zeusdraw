@@ -1,0 +1,48 @@
+name: Teste Windows do ZeusLaser - perfis
+on:
+  push:
+    branches: [teste-zeuslaser-perfis-y]
+    paths:
+      - ".github/workflows/teste-zeuslaser-perfis.yml"
+      - "atualizador/zeuslaser-perfis.patch"
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+      - name: Preparar código oficial correspondente
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://github.com/Adonias864/zeusdraw/releases/download/v0.59.0.8/Codigo-fonte-LaserGRBL-7.14.1-ZeusLaser.tar.gz" -OutFile source.tar.gz
+          if ((Get-FileHash source.tar.gz -Algorithm SHA256).Hash.ToLowerInvariant() -ne "bbf19c1298fde71003d80acf13bdd503a28b91b3a97c8ad86ddeaf0191f11959") { throw "Fonte diferente da versão verificada" }
+          tar -xzf source.tar.gz
+          if ($LASTEXITCODE) { throw "Falha extraindo o código-fonte" }
+          Push-Location LaserGRBL-7.14.1
+          git init --quiet
+          git apply --check ../atualizador/zeuslaser-perfis.patch
+          if ($LASTEXITCODE) { throw "Patch incompatível" }
+          git apply ../atualizador/zeuslaser-perfis.patch
+          if ($LASTEXITCODE) { throw "Falha aplicando patch" }
+          Pop-Location
+      - name: Compilar em Windows
+        shell: pwsh
+        run: |
+          nuget install Microsoft.NETFramework.ReferenceAssemblies.net40 -Version 1.0.3 -OutputDirectory reference -NonInteractive
+          if ($LASTEXITCODE) { throw "Falha obtendo as referências .NET 4.0" }
+          $ref = (Resolve-Path "reference/Microsoft.NETFramework.ReferenceAssemblies.net40.1.0.3/build/.NETFramework/v4.0").Path
+          msbuild LaserGRBL-7.14.1/LaserGRBL/LaserGRBL.csproj /m /p:Configuration=Release /p:FrameworkPathOverride="$ref" /p:TargetFrameworkRootPath="$(Split-Path (Split-Path $ref))" /p:LangVersion=latest /p:GenerateSerializationAssemblies=Off
+          if ($LASTEXITCODE) { throw "Falha na compilação" }
+          $exe = "LaserGRBL-7.14.1/LaserGRBL/bin/Release/LaserGRBL.exe"
+          if (!(Test-Path $exe)) { throw "Executável ausente" }
+          Get-FileHash $exe -Algorithm SHA256
+      - name: Guardar apenas o executável de teste
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZeusLaser-perfis-teste
+          path: LaserGRBL-7.14.1/LaserGRBL/bin/Release/LaserGRBL.exe
+          if-no-files-found: error
+          retention-days: 1

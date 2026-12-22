@@ -1,0 +1,370 @@
+--- a/LaserGRBL/MainForm.cs
++++ b/LaserGRBL/MainForm.cs
+@@ -31,6 +31,12 @@
+ 		private bool PromptForWiFiShown;
+ 		private readonly string[] args;
+ 		private readonly List<ToolStripMenuItem> mLineWidthMenu;
++        private string zeusPendingPng;
++        private decimal zeusMesa, zeusRolete, zeusSelected;
++        private string zeusMode;
++        private bool zeusApplying, zeusSelecting;
++        private bool zeusFailed;
++        private ToolStripMenuItem zeusModeMenu;
+ 
+ 
+         public MainForm()
+@@ -78,6 +84,9 @@
+ 			else
+ 				Core = new GrblCore(this, PreviewForm, JogForm);
+ 			ExceptionManager.Core = Core;
++            zeusModeMenu = new ToolStripMenuItem("Perfil de gravação (mesa / rolete)");
++            zeusModeMenu.Click += delegate { ChooseZeusMode(zeusPendingPng); };
++            MnGrbl.DropDownItems.Insert(0, zeusModeMenu);
+ 
+ 			if (true) //use multi instance trigger
+ 			{
+@@ -349,7 +358,13 @@
+ 					else
+ 					{
+ 						if (Core.CanLoadNewFile)
+-							Core.OpenFile(filename, false);
++                        {
++                            if (System.IO.Path.GetExtension(filename).Equals(".png", StringComparison.OrdinalIgnoreCase)
++                                && Core.Type == Firmware.Grbl)
++                                ChooseZeusMode(filename);
++                            else
++                                Core.OpenFile(filename, false);
++                        }
+ 						else
+ 							MessageBox.Show(Strings.MsgboxCannotOpenFileNow);
+ 					}
+@@ -357,6 +372,96 @@
+ 			}
+ 		}
+ 
++        // The transfer from ZeusDraw opens this executable with a PNG path.
++        // Do not write a controller setting until the operator selects a profile.
++        private void ChooseZeusMode(string filename)
++        {
++            if (Core.Type != Firmware.Grbl || Core.InProgram || zeusApplying || zeusSelecting ||
++                (Core.IsConnected && Core.MachineStatus != GrblCore.MacStatus.Idle))
++            {
++                MessageBox.Show(this, "Pare a máquina antes de mudar o perfil.", "ZeusLaser");
++                return;
++            }
++
++            using (Form dialog = new Form())
++            {
++                dialog.Text = "ZeusLaser • Tipo de gravação";
++                dialog.StartPosition = FormStartPosition.CenterParent;
++                dialog.FormBorderStyle = FormBorderStyle.FixedDialog;
++                dialog.MinimizeBox = dialog.MaximizeBox = false;
++                dialog.ClientSize = new Size(420, 252);
++                dialog.AutoScaleMode = AutoScaleMode.Dpi;
++                dialog.Font = new Font("Segoe UI", 10);
++                dialog.BackColor = Color.FromArgb(245, 247, 250);
++
++                System.Windows.Forms.Label heading = new System.Windows.Forms.Label { Text = "Onde você vai gravar?", Font = new Font("Segoe UI", 15, FontStyle.Bold), AutoSize = true, Location = new Point(20, 17) };
++                System.Windows.Forms.Label explanation = new System.Windows.Forms.Label { Text = "Confira se o eixo Y está na mesa ou no rolete e use os valores calibrados ($101).", Location = new Point(20, 50), Size = new Size(380, 48) };
++                System.Windows.Forms.NumericUpDown mesa = new System.Windows.Forms.NumericUpDown { DecimalPlaces = 3, Minimum = 1, Maximum = 10000, Increment = 0.001m, Location = new Point(20, 105), Width = 180, Value = Math.Max(1m, Math.Min(10000m, Settings.GetObject("Zeus profile table Y", 80m))) };
++                System.Windows.Forms.NumericUpDown rolete = new System.Windows.Forms.NumericUpDown { DecimalPlaces = 3, Minimum = 1, Maximum = 10000, Increment = 0.001m, Location = new Point(220, 105), Width = 180, Value = Math.Max(1m, Math.Min(10000m, Settings.GetObject("Zeus profile roller Y", 57.866m))) };
++                System.Windows.Forms.Button table = new System.Windows.Forms.Button { Text = "MESA PLANA", Location = new Point(20, 139), Size = new Size(180, 45), FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(35, 77, 160), ForeColor = Color.White };
++                System.Windows.Forms.Button roller = new System.Windows.Forms.Button { Text = "ROLETE", Location = new Point(220, 139), Size = new Size(180, 45), FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(22, 109, 102), ForeColor = Color.White };
++                System.Windows.Forms.Button cancel = new System.Windows.Forms.Button { Text = "Cancelar", DialogResult = DialogResult.Cancel, Location = new Point(300, 204), Size = new Size(100, 31) };
++                System.Windows.Forms.Label note = new System.Windows.Forms.Label { Text = "Sem iniciar a gravação.", AutoSize = true, Location = new Point(20, 210) };
++                table.Click += delegate { dialog.Tag = "Mesa"; dialog.DialogResult = DialogResult.OK; };
++                roller.Click += delegate { dialog.Tag = "Rolete"; dialog.DialogResult = DialogResult.OK; };
++                dialog.CancelButton = cancel;
++                dialog.Controls.AddRange(new System.Windows.Forms.Control[] { heading, explanation, mesa, rolete, table, roller, cancel, note });
++                DialogResult result;
++                zeusSelecting = true;
++                try { result = dialog.ShowDialog(this); }
++                finally { zeusSelecting = false; }
++                if (result != DialogResult.OK) return;
++                zeusMesa = mesa.Value;
++                zeusRolete = rolete.Value;
++                zeusMode = (string)dialog.Tag;
++                zeusSelected = zeusMode == "Mesa" ? zeusMesa : zeusRolete;
++                Settings.SetObject("Zeus profile table Y", zeusMesa);
++                Settings.SetObject("Zeus profile roller Y", zeusRolete);
++            }
++
++            zeusPendingPng = filename;
++            zeusFailed = false;
++            Core.ZeusRequireYProfile(zeusSelected);
++            zeusModeMenu.Text = "Perfil: " + zeusMode + " (pendente)";
++            if (!Core.IsConnected)
++                MessageBox.Show(this, "Conecte a máquina. O ZeusLaser só aplicará o perfil com a máquina parada e o laser desligado.", "ZeusLaser");
++            TryZeusProfile();
++        }
++
++        private void TryZeusProfile()
++        {
++            if (Core.ZeusProfileNeedsSelection)
++            {
++                zeusModeMenu.Text = "Perfil alterado — escolher novamente";
++                return;
++            }
++            if (zeusMode == null || zeusApplying || zeusSelecting || zeusFailed || !Core.ZeusProfilePending || !Core.ZeusCanApplyYProfile)
++                return;
++
++            zeusApplying = true;
++            try
++            {
++                Core.ZeusApplyYProfile(zeusMesa, zeusRolete, zeusSelected);
++                zeusModeMenu.Text = "Perfil: " + zeusMode + " (confirmado)";
++                string png = zeusPendingPng;
++                zeusPendingPng = null;
++                if (png != null)
++                {
++                    if (Core.CanLoadNewFile && System.IO.File.Exists(png))
++                        Core.OpenFile(png, false);
++                    else
++                        MessageBox.Show(this, "Perfil confirmado. Abra a imagem novamente.", "ZeusLaser");
++                }
++            }
++            catch (Exception ex)
++            {
++                zeusFailed = true;
++                zeusModeMenu.Text = "Perfil não confirmado — escolher novamente";
++                MessageBox.Show(this, ex.Message + "\n\nA gravação fica bloqueada. Confira a máquina e escolha o perfil novamente pelo menu.", "ZeusLaser", MessageBoxButtons.OK, MessageBoxIcon.Warning);
++            }
++            finally { zeusApplying = false; }
++        }
++
+ 		private void ManageMessage()
+ 		{
+ 			try
+@@ -422,6 +527,11 @@
+ 			if (!Core.IsConnected && PrevConnected)
+ 			{
+ 				LaserLifeHandler.OnDisconnect();
++                if (zeusMode != null)
++                {
++                    zeusFailed = true;
++                    zeusModeMenu.Text = "Perfil desconectado — escolher novamente";
++                }
+ 			}
+ 
+ 			PrevConnected = Core.IsConnected;
+@@ -452,6 +562,7 @@
+ 			PreviewForm.TimerUpdate();
+ 			JogForm.Enabled = Core.JogEnabled;
+ 			PromptForWiFi();
++            TryZeusProfile();
+ 		}
+ 
+ 		private void PromptForWiFi()
+--- a/LaserGRBL/Core/GrblCore.cs
++++ b/LaserGRBL/Core/GrblCore.cs
+@@ -298,6 +298,115 @@
+ 
+ 		protected TimeProjection mTP = new TimeProjection();
+ 		private MacStatus mMachineStatus = MacStatus.Disconnected;
++        private volatile bool zeusProfilePending;
++        private volatile bool zeusProfileNeedsSelection;
++        private volatile bool zeusConnectionRefresh;
++        private decimal? zeusRequiredY;
++        public bool ZeusProfilePending { get { return zeusProfilePending; } }
++        public bool ZeusProfileNeedsSelection { get { return zeusProfileNeedsSelection; } }
++        public bool ZeusCanApplyYProfile
++        {
++            get
++            {
++                lock (this)
++                    return Type == Firmware.Grbl && IsConnected && MachineStatus == MacStatus.Idle
++                        && !InProgram && !mDoingSend && CurrentS == 0
++                        && !zeusConnectionRefresh && mQueuePtr == mQueue && QueueEmpty && !HasPendingCommands();
++            }
++        }
++
++        public void ZeusRequireYProfile(decimal value)
++        {
++            lock (this)
++            {
++                zeusRequiredY = value;
++                zeusProfileNeedsSelection = false;
++                zeusProfilePending = true;
++            }
++        }
++
++        // Serial transaction uses the same GRBL command queue as configuration,
++        // no separate COM port and no motion or laser-on commands.
++        private GrblConfST ZeusExchangeConfig(string command)
++        {
++            GrblCommand cmd = new GrblCommand(command, 0, true);
++            List<IGrblRow> received;
++            lock (this)
++            {
++                if (!ZeusCanApplyYProfile)
++                    throw new InvalidOperationException("A máquina não está pronta para ajustar o perfil.");
++                mSentPtr = received = new List<IGrblRow>();
++                mQueuePtr = new Queue<GrblCommand>();
++                mQueuePtr.Enqueue(cmd);
++            }
++            try
++            {
++                System.Diagnostics.Stopwatch timeout = System.Diagnostics.Stopwatch.StartNew();
++                while (true)
++                {
++                    lock (this)
++                    {
++                        if (!IsConnected || MachineStatus != MacStatus.Idle || CurrentS != 0)
++                            throw new InvalidOperationException("A máquina mudou de estado durante o ajuste.");
++                        if (cmd.Status == GrblCommand.CommandStatus.ResponseGood && !HasPendingCommands()) break;
++                        if (cmd.Status == GrblCommand.CommandStatus.ResponseBad || cmd.Status == GrblCommand.CommandStatus.InvalidResponse)
++                            throw new InvalidOperationException("A controladora recusou o comando de configuração.");
++                    }
++                    if (timeout.ElapsedMilliseconds > 10000)
++                        throw new TimeoutException("A controladora não confirmou o comando. Reconecte a máquina antes de tentar novamente.");
++                    System.Threading.Thread.Sleep(10);
++                }
++                GrblConfST result = new GrblConfST(GrblVersion);
++                lock (this)
++                    foreach (IGrblRow row in received)
++                        if (row is GrblMessage)
++                            result.AddOrUpdate(((GrblMessage)row).GetNativeMessage());
++                return result;
++            }
++            finally
++            {
++                lock (this) { mQueuePtr = mQueue; mSentPtr = mSent; }
++            }
++        }
++
++        private static decimal ZeusReadY(GrblConfST conf)
++        {
++            foreach (KeyValuePair<int, string> p in conf)
++            {
++                decimal y;
++                if (p.Key == 101 && decimal.TryParse(p.Value, System.Globalization.NumberStyles.Number,
++                    System.Globalization.CultureInfo.InvariantCulture, out y) && y > 0) return y;
++            }
++            throw new InvalidOperationException("Não foi possível ler $101 da controladora.");
++        }
++
++        public void ZeusApplyYProfile(decimal mesa, decimal rolete, decimal desired)
++        {
++            if (!zeusProfilePending || !zeusRequiredY.HasValue || zeusRequiredY.Value != desired
++                || mesa < 1 || mesa > 10000 || rolete < 1 || rolete > 10000
++                || (desired != mesa && desired != rolete)
++                || GrblVersion == null || GrblVersion < new GrblVersionInfo(1, 1))
++                throw new InvalidOperationException("Perfil ou versão do GRBL não compatível.");
++
++            GrblConfST current = ZeusExchangeConfig("$$");
++            decimal oldY = ZeusReadY(current);
++            if (Math.Abs(oldY - desired) > 0.001m)
++            {
++                // Another machine or a manually altered calibration must not be overwritten.
++                if (Math.Abs(oldY - mesa) > 0.001m && Math.Abs(oldY - rolete) > 0.001m)
++                    throw new InvalidOperationException("$101 atual não corresponde a nenhum dos perfis. Confira os valores calibrados.");
++                ZeusExchangeConfig("$101=" + desired.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture));
++                current = ZeusExchangeConfig("$$");
++            }
++            if (Math.Abs(ZeusReadY(current) - desired) > 0.001m)
++                throw new InvalidOperationException("A leitura de $101 não confirmou o valor escolhido.");
++            lock (this)
++            {
++                if (!ZeusCanApplyYProfile) throw new InvalidOperationException("A máquina mudou de estado.");
++                Configuration = current;
++                zeusProfilePending = false;
++            }
++        }
+ 
+ 		private float mCurF;
+ 		private float mCurS;
+@@ -496,6 +605,8 @@
+ 				{
+ 					MacStatus oldStatus = mMachineStatus;
+ 					mMachineStatus = newStatus;
++                    if (newStatus == MacStatus.Disconnected && zeusRequiredY.HasValue)
++                        zeusProfilePending = true;
+ 
+ 					Logger.LogMessage("SetStatus", "Machine status [{0}]", mMachineStatus);
+ 					if (oldStatus == MacStatus.Connecting && newStatus == MacStatus.Disconnected)
+@@ -534,8 +645,9 @@
+ 
+ 		private void RefreshConfigOnConnect()
+ 		{
+-			try { System.Threading.ThreadPool.QueueUserWorkItem(new System.Threading.WaitCallback(RefreshConfigOnConnect)); }
+-			catch { }
++			zeusConnectionRefresh = true;
++            try { System.Threading.ThreadPool.QueueUserWorkItem(new System.Threading.WaitCallback(RefreshConfigOnConnect)); }
++            catch { zeusConnectionRefresh = false; }
+ 		}
+ 
+ 		internal virtual void SendHomingCommand()
+@@ -905,7 +1017,8 @@
+ 			catch (Exception ex) { Logger.LogMessage("Refresh Config", ex.Message); }
+ 
+ 			try { RefreshMachineInfo(); }
+-			catch (Exception ex) { Logger.LogMessage("Refresh Config", ex.Message); }
++            catch (Exception ex) { Logger.LogMessage("Refresh Config", ex.Message); }
++            finally { zeusConnectionRefresh = false; }
+ 		}
+ 
+ 		public virtual void RefreshMachineInfo()
+@@ -1463,7 +1576,12 @@
+ 		public void EnqueueCommand(GrblCommand cmd)
+ 		{
+ 			lock (this)
+-			{ mQueuePtr.Enqueue(cmd.Clone() as GrblCommand); }
++			{
++                // Allow a standalone stop or unlock on the regular queue; never
++                // interfere with the configuration transaction.
++                if (!zeusProfilePending || (mQueuePtr == mQueue && (cmd.Command.Trim().Equals("M5", StringComparison.OrdinalIgnoreCase) || cmd.Command.Trim().Equals("$X", StringComparison.OrdinalIgnoreCase))))
++                    mQueuePtr.Enqueue(cmd.Clone() as GrblCommand);
++            }
+ 		}
+ 
+ 		public void Configure(ComWrapper.WrapperType wraptype, params object[] conf)
+@@ -1703,6 +1821,7 @@
+ 		{
+ 			get
+ 			{
++                if (zeusProfilePending) return false;
+ 				if (SupportTrueJogging)
+ 					return IsConnected && (MachineStatus == GrblCore.MacStatus.Idle || MachineStatus == GrblCore.MacStatus.Jog);
+ 				else
+@@ -2774,7 +2893,14 @@
+ 						mTP.JobError(); //incrementa il contatore
+ 
+ 					if (pending.IsWriteEEPROM && pending.Status == GrblCommand.CommandStatus.ResponseGood)
+-						Configuration.AddOrUpdate(pending.GetDecodedMessage());
++						{
++                            Configuration.AddOrUpdate(pending.GetDecodedMessage());
++                            if (zeusRequiredY.HasValue && mQueuePtr == mQueue && pending.Command.Trim().StartsWith("$101=", StringComparison.OrdinalIgnoreCase))
++                            {
++                                zeusProfilePending = true;
++                                zeusProfileNeedsSelection = true;
++                            }
++                        }
+ 
+ 					//ripeti errori programma && non ho una coda (magari mi sto allineando per cambio conf buff/sync) && ho un errore && non l'ho già ripetuto troppe volte
+ 					if (InProgram && CurrentStreamingMode == StreamingMode.RepeatOnError && !HasPendingCommands() && pending.Status == GrblCommand.CommandStatus.ResponseBad && pending.RepeatCount < 3) //il comando eseguito ha dato errore
+@@ -3021,7 +3147,7 @@
+ 		{ get { return !InProgram && !file.CheckInUse(false); } }
+ 
+ 		public bool CanSendFile
+-		{ get { return IsConnected && HasProgram && IdleOrCheck && QueueEmpty && !mDoingSend; } }
++		{ get { return !zeusProfilePending && IsConnected && HasProgram && IdleOrCheck && QueueEmpty && !mDoingSend; } }
+ 
+ 		public bool CanAbortProgram
+ 		{ get { return IsConnected && HasProgram && (MachineStatus == MacStatus.Run || IsAnyHoldState(MachineStatus)) || !QueueEmpty; } }
+@@ -3033,13 +3159,13 @@
+ 		{ get { return IsConnected && MachineStatus != MacStatus.Disconnected; } }
+ 
+ 		public bool CanSendManualCommand
+-		{ get { return IsConnected && MachineStatus != MacStatus.Disconnected && !InProgram; } }
++		{ get { return !zeusProfilePending && IsConnected && MachineStatus != MacStatus.Disconnected && !InProgram; } }
+ 
+ 		public bool CanDoHoming
+-		{ get { return IsConnected && (MachineStatus == MacStatus.Idle || MachineStatus == GrblCore.MacStatus.Alarm) && Configuration.HomingEnabled; } }
++		{ get { return !zeusProfilePending && IsConnected && (MachineStatus == MacStatus.Idle || MachineStatus == GrblCore.MacStatus.Alarm) && Configuration.HomingEnabled; } }
+ 
+ 		public bool CanDoZeroing
+-		{ get { return IsConnected && MachineStatus == MacStatus.Idle && WorkPosition != GPoint.Zero; } }
++		{ get { return !zeusProfilePending && IsConnected && MachineStatus == MacStatus.Idle && WorkPosition != GPoint.Zero; } }
+ 
+ 		public bool CanUnlock
+ 		{ get { return IsConnected && (MachineStatus == MacStatus.Idle || MachineStatus == GrblCore.MacStatus.Alarm); } }
