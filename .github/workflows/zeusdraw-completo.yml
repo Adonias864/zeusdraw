@@ -1,0 +1,70 @@
+name: Instalador completo ZeusDraw e ZeusLaser
+on:
+  push:
+    branches: [teste-zeuslaser-perfis-y]
+    paths:
+      - ".github/workflows/zeusdraw-completo.yml"
+      - "atualizador/InstaladorCompleto.cs"
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Obter arquivos oficiais verificados
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest 'https://github.com/Adonias864/zeusdraw/releases/download/v0.59.0.8/ZeusDraw-ZeusLaser-PNG-Windows-x64.exe' -OutFile base.exe
+          Invoke-WebRequest 'https://github.com/Adonias864/zeusdraw/releases/download/zeuslaser-perfis-v1.0.1/ZeusLaser-Perfis-1.0.1.zip' -OutFile plugin.zip
+          Invoke-WebRequest 'https://github.com/Adonias864/zeusdraw/releases/download/zeuslaser-perfis-v1.0.1/Codigo-fonte-ZeusLaser-Perfis-1.0.1.tar.gz' -OutFile fonte.tar.gz
+          function Check($path,$hash) { if ((Get-FileHash $path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $hash) { throw "Hash incorreto: $path" } }
+          Check base.exe 651cd926d0f0663906020043cd643a25d6cfee6761fbe3c9073932077954e1f8
+          Check plugin.zip b2265ab52852db2cd3cf7f6e5c7a38bfe1acecc57f07e308270065306c7f0e86
+          Check fonte.tar.gz ac922b931ed22e0c3b373c883636b15aba8b2ed3064e02b1e285aba5805729e3
+          Expand-Archive plugin.zip plugin
+          Check plugin/LaserGRBL.exe 8ff671744818c8d824b1f821f70f39e8130cbee65284c02c4f140b8b81f291ad
+      - name: Compilar instalador unico Windows x64
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          $icon=[System.Drawing.Icon]::ExtractAssociatedIcon((Resolve-Path base.exe).Path)
+          $f=[System.IO.File]::Create((Join-Path (Get-Location) "zeus.ico"))
+          $icon.Save($f); $f.Dispose()
+          $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:winexe /platform:x64 /optimize+ /win32icon:zeus.ico /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:ZeusDraw-Instalador-Completo.exe /resource:base.exe,ZeusBase /resource:plugin/LaserGRBL.exe,ZeusPlugin /resource:fonte.tar.gz,ZeusFonte atualizador/InstaladorCompleto.cs
+          if ($LASTEXITCODE) { throw "Falha na compilacao" }
+      - name: Verificar instalacao limpa e reinstalacao sem abrir o laser
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:LOCALAPPDATA 'Programs/ZeusDraw'
+          $setup=(Resolve-Path ZeusDraw-Instalador-Completo.exe).Path
+          function TestInstall {
+            $p=Start-Process $setup -ArgumentList '/S' -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "Instalador retornou $($p.ExitCode)" }
+            foreach($name in @('ZeusDraw.exe','Desinstalar.exe','LaserGRBL/LaserGRBL.exe','LaserGRBL/Codigo-fonte-LaserGRBL-7.14.1-ZeusLaser.tar.gz')) {
+              if(!(Test-Path (Join-Path $root $name))) { throw "Ausente: $name" }
+            }
+            if ((Get-FileHash (Join-Path $root 'LaserGRBL/LaserGRBL.exe')).Hash.ToLowerInvariant() -ne '8ff671744818c8d824b1f821f70f39e8130cbee65284c02c4f140b8b81f291ad') { throw 'Plugin incorreto' }
+            if ((Get-FileHash (Join-Path $root 'LaserGRBL/Codigo-fonte-LaserGRBL-7.14.1-ZeusLaser.tar.gz')).Hash.ToLowerInvariant() -ne 'ac922b931ed22e0c3b373c883636b15aba8b2ed3064e02b1e285aba5805729e3') { throw 'Fonte incorreta' }
+            if (Get-Process ZeusDraw,LaserGRBL -ErrorAction SilentlyContinue) { throw 'Aplicativo aberto automaticamente' }
+            Write-Host "Instalador validado"
+          }
+          TestInstall
+          $sentinel=Join-Path $root "projeto-preservar.txt"; Set-Content $sentinel "nao apagar"
+          $editorhash=(Get-FileHash (Join-Path $root 'ZeusDraw.exe')).Hash
+          TestInstall
+          if((Get-Content $sentinel -Raw).Trim() -ne "nao apagar") { throw "Arquivo do usuario alterado" }
+          if((Get-FileHash (Join-Path $root 'ZeusDraw.exe')).Hash -ne $editorhash) { throw "Editor alterado" }
+          Get-FileHash $setup -Algorithm SHA256
+      - name: Publicar instalador completo sem mudar canal assinado
+        if: github.event.head_commit.message == 'Publicar instalador completo ZeusDraw com perfis 1.0.1'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create zeusdraw-completo-perfis-v1.0.1 ZeusDraw-Instalador-Completo.exe --repo Adonias864/zeusdraw --target $env:GITHUB_SHA --latest=false --title "ZeusDraw 0.59.0.8 + ZeusLaser perfis 1.0.1" --notes-file atualizador/InstaladorCompleto-LEIA-ME.md
+          if ($LASTEXITCODE) { throw "Falha na publicacao" }
