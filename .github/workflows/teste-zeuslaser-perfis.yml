@@ -6,7 +6,7 @@ on:
       - ".github/workflows/teste-zeuslaser-perfis.yml"
       - "atualizador/zeuslaser-perfis.patch"
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: windows-2022
@@ -51,9 +51,11 @@ jobs:
           $logOut=Join-Path $env:RUNNER_TEMP "teste-perfis-out.txt"
           $logErr=Join-Path $env:RUNNER_TEMP "teste-perfis-err.txt"
           $process = Start-Process -FilePath "$bin/TestePerfis.exe" -PassThru -NoNewWindow -RedirectStandardOutput $logOut -RedirectStandardError $logErr
+          $null=$process.Handle
           if (-not $process.WaitForExit(70000)) { $process.Kill(); Get-Content $logOut,$logErr; throw "Tempo limite do teste" }
           Get-Content $logOut,$logErr
-          if ($process.ExitCode -ne 0) { throw "Falha no teste do controlador virtual" }
+          $log=Get-Content $logOut -Raw
+          if (($null -ne $process.ExitCode -and $process.ExitCode -ne 0) -or $log -notmatch "RETORNO=0" -or ([regex]::Matches($log,"OK:")).Count -ne 7) { throw "Falha no teste do controlador virtual" }
       - name: Guardar apenas o executável de teste
         uses: actions/upload-artifact@v4
         with:
@@ -61,3 +63,28 @@ jobs:
           path: LaserGRBL-7.14.1/LaserGRBL/bin/Release/LaserGRBL.exe
           if-no-files-found: error
           retention-days: 1
+      - name: Montar atualização oficial separada
+        if: github.event.head_commit.message == 'Publicar ZeusLaser perfis apos validacao'
+        shell: pwsh
+        run: |
+          $package=New-Item -ItemType Directory -Path pacote
+          Copy-Item "LaserGRBL-7.14.1/LaserGRBL/bin/Release/LaserGRBL.exe" pacote
+          $hash=(Get-FileHash pacote/LaserGRBL.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          foreach($name in @("Atualizar.cmd","Restaurar.cmd")) {
+            (Get-Content "atualizador/perfis/$name" -Raw).Replace("__SHA256__",$hash) | Set-Content "pacote/$name" -Encoding Ascii
+          }
+          Copy-Item atualizador/perfis/LEIA-ME.txt pacote
+          Copy-Item LaserGRBL-7.14.1/LICENSE.md pacote/LICENCA-GPLv3.txt
+          Copy-Item atualizador/zeuslaser-perfis.patch pacote/Codigo-fonte.patch
+          Compress-Archive -Path pacote/* -DestinationPath ZeusLaser-Perfis-1.0.0.zip
+          tar --exclude=LaserGRBL-7.14.1/.git --exclude=LaserGRBL-7.14.1/LaserGRBL/bin --exclude=LaserGRBL-7.14.1/LaserGRBL/obj -czf Codigo-fonte-ZeusLaser-Perfis-1.0.0.tar.gz LaserGRBL-7.14.1
+          if ($LASTEXITCODE) { throw "Falha empacotando o codigo-fonte" }
+          Get-FileHash ZeusLaser-Perfis-1.0.0.zip,Codigo-fonte-ZeusLaser-Perfis-1.0.0.tar.gz -Algorithm SHA256
+      - name: Publicar somente o plugin oficial, preservando a release principal
+        if: github.event.head_commit.message == 'Publicar ZeusLaser perfis apos validacao'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create zeuslaser-perfis-v1.0.0 ZeusLaser-Perfis-1.0.0.zip Codigo-fonte-ZeusLaser-Perfis-1.0.0.tar.gz --repo Adonias864/zeusdraw --target $env:GITHUB_SHA --latest=false --title "ZeusLaser - Perfis de gravacao 1.0.0" --notes-file atualizador/perfis/RELEASE.md
+          if ($LASTEXITCODE) { throw "Falha publicando a atualizacao" }

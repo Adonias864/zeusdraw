@@ -1,0 +1,30 @@
+ZEUSLASER - PERFIS DE GRAVACAO
+Atualizacao separada do plugin para ZeusDraw 0.59.0.8.
+
+1. Extraia o ZIP inteiro para uma pasta.
+2. Feche ZeusDraw e ZeusLaser.
+3. Abra Atualizar.cmd e confirme S.
+4. Abra ZeusDraw e envie um PNG para ZeusLaser pelo botao habitual.
+5. Selecione o perfil que corresponde ao equipamento instalado:
+   Mesa plana = $101=80
+   Rolete no eixo Y = $101=57.866
+   Os valores sao editaveis; use a calibracao da sua maquina.
+6. Conecte a controladora e aguarde o perfil confirmado.
+   O programa so tenta alterar $101 com a controladora parada e laser desligado;
+   se a leitura nao corresponder a um dos perfis, o ajuste e recusado.
+7. No primeiro teste, desligue fisicamente a emissao do laser e confira 40 mm
+   de movimento antes de usar qualquer arte. Defina novamente a origem.
+   Nao inicie a gravacao antes de verificar o equipamento e as medidas.
+
+A selecao nao inicia a gravacao. O instalador nao altera configuracoes do
+controlador, projetos, preferencias, associacoes de arquivos ou editor.
+Para voltar, feche os programas e abra Restaurar.cmd.
+Restaurar o plugin nao restaura o $101 na controladora: ajuste o valor manualmente
+de acordo com o equipamento fisicamente instalado.
+
+Programa base LaserGRBL 7.14.1, licenca GPLv3 ou posterior.
+Codigo-fonte original correspondente:
+https://github.com/Adonias864/zeusdraw/releases/tag/v0.59.0.8
+Patch e receita de compilacao disponiveis em:
+https://github.com/Adonias864/zeusdraw/releases/tag/zeuslaser-perfis-v1.0.0
+Nao foi ensaiado na sua maquina fisica.

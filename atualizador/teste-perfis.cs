@@ -56,7 +56,7 @@ class Smoke {
         }
         throw new Exception("Controlador virtual não ficou pronto: " + c.MachineStatus);
     }
-    [STAThread] static void Main(){Environment.Exit(Run());}
+    [STAThread] static void Main(){int result=Run(); Console.WriteLine("RETORNO="+result); Environment.Exit(result);}
     static int Run() {
         GrblCore c = null;
         Type logger=null;
