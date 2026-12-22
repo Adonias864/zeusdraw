@@ -45,7 +45,8 @@ jobs:
         run: |
           $bin = (Resolve-Path "LaserGRBL-7.14.1/LaserGRBL/bin/Release").Path
           $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-          & $csc /nologo /target:exe /platform:anycpu "/out:$bin/TestePerfis.exe" "/reference:$bin/LaserGRBL.exe" /reference:System.Windows.Forms.dll atualizador/teste-perfis.cs
+          $testSrc=(Resolve-Path "atualizador/teste-perfis.cs").Path
+          & $csc /nologo /target:exe /platform:anycpu "/out:$bin/TestePerfis.exe" "/reference:$bin/LaserGRBL.exe" /reference:System.Windows.Forms.dll "$testSrc"
           if ($LASTEXITCODE) { throw "Falha compilando teste" }
           & "$bin/TestePerfis.exe"
           if ($LASTEXITCODE) { throw "Falha no teste do controlador virtual" }

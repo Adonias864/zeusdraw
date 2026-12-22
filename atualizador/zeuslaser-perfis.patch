@@ -348,7 +348,7 @@
 -						Configuration.AddOrUpdate(pending.GetDecodedMessage());
 +						{
 +                            Configuration.AddOrUpdate(pending.GetDecodedMessage());
-+                            if (zeusRequiredY.HasValue && mQueuePtr == mQueue && pending.Command.Trim().StartsWith("$101=", StringComparison.OrdinalIgnoreCase))
++                            if (zeusRequiredY.HasValue && !zeusProfilePending && pending.Command.Trim().StartsWith("$101=", StringComparison.OrdinalIgnoreCase))
 +                            {
 +                                zeusProfilePending = true;
 +                                zeusProfileNeedsSelection = true;
