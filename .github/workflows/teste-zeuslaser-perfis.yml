@@ -28,6 +28,8 @@ jobs:
           if ($LASTEXITCODE) { throw "Patch incompatível" }
           git -c core.autocrlf=false apply ../atualizador/zeuslaser-perfis.patch
           if ($LASTEXITCODE) { throw "Falha aplicando patch" }
+          $ui = Get-Content LaserGRBL/MainForm.cs -Raw
+          if ($ui -notmatch 'private const decimal zeusMesa = 80m, zeusRolete = 57.866m;' -or $ui -match 'NumericUpDown mesa|NumericUpDown rolete|Zeus profile table Y|Zeus profile roller Y' -or $ui -notmatch 'heading, explanation, table, roller') { throw "Perfil nao fixo ou controles inesperados" }
           Pop-Location
       - name: Compilar em Windows
         shell: pwsh
@@ -64,7 +66,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
       - name: Montar atualização oficial separada
-        if: github.event.head_commit.message == 'Publicar ZeusLaser perfis apos validacao'
+        if: github.event.head_commit.message == 'Publicar ZeusLaser perfis fixos 1.0.1'
         shell: pwsh
         run: |
           $package=New-Item -ItemType Directory -Path pacote
@@ -76,15 +78,15 @@ jobs:
           Copy-Item atualizador/perfis/LEIA-ME.txt pacote
           Copy-Item LaserGRBL-7.14.1/LICENSE.md pacote/LICENCA-GPLv3.txt
           Copy-Item atualizador/zeuslaser-perfis.patch pacote/Codigo-fonte.patch
-          Compress-Archive -Path pacote/* -DestinationPath ZeusLaser-Perfis-1.0.0.zip
-          tar --exclude=LaserGRBL-7.14.1/.git --exclude=LaserGRBL-7.14.1/LaserGRBL/bin --exclude=LaserGRBL-7.14.1/LaserGRBL/obj -czf Codigo-fonte-ZeusLaser-Perfis-1.0.0.tar.gz LaserGRBL-7.14.1
+          Compress-Archive -Path pacote/* -DestinationPath ZeusLaser-Perfis-1.0.1.zip
+          tar --exclude=LaserGRBL-7.14.1/.git --exclude=LaserGRBL-7.14.1/LaserGRBL/bin --exclude=LaserGRBL-7.14.1/LaserGRBL/obj -czf Codigo-fonte-ZeusLaser-Perfis-1.0.1.tar.gz LaserGRBL-7.14.1
           if ($LASTEXITCODE) { throw "Falha empacotando o codigo-fonte" }
-          Get-FileHash ZeusLaser-Perfis-1.0.0.zip,Codigo-fonte-ZeusLaser-Perfis-1.0.0.tar.gz -Algorithm SHA256
+          Get-FileHash ZeusLaser-Perfis-1.0.1.zip,Codigo-fonte-ZeusLaser-Perfis-1.0.1.tar.gz -Algorithm SHA256
       - name: Publicar somente o plugin oficial, preservando a release principal
-        if: github.event.head_commit.message == 'Publicar ZeusLaser perfis apos validacao'
+        if: github.event.head_commit.message == 'Publicar ZeusLaser perfis fixos 1.0.1'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create zeuslaser-perfis-v1.0.0 ZeusLaser-Perfis-1.0.0.zip Codigo-fonte-ZeusLaser-Perfis-1.0.0.tar.gz --repo Adonias864/zeusdraw --target $env:GITHUB_SHA --latest=false --title "ZeusLaser - Perfis de gravacao 1.0.0" --notes-file atualizador/perfis/RELEASE.md
+          gh release create zeuslaser-perfis-v1.0.1 ZeusLaser-Perfis-1.0.1.zip Codigo-fonte-ZeusLaser-Perfis-1.0.1.tar.gz --repo Adonias864/zeusdraw --target $env:GITHUB_SHA --latest=false --title "ZeusLaser - Perfis de gravacao 1.0.1" --notes-file atualizador/perfis/RELEASE.md
           if ($LASTEXITCODE) { throw "Falha publicando a atualizacao" }

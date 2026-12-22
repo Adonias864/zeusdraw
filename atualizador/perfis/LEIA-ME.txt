@@ -8,7 +8,7 @@ Atualizacao separada do plugin para ZeusDraw 0.59.0.8.
 5. Selecione o perfil que corresponde ao equipamento instalado:
    Mesa plana = $101=80
    Rolete no eixo Y = $101=57.866
-   Os valores sao editaveis; use a calibracao da sua maquina.
+   Valores fixos, calibrados para a maquina de Adonias. Nao use em outras maquinas sem calibracao.
 6. Conecte a controladora e aguarde o perfil confirmado.
    O programa so tenta alterar $101 com a controladora parada e laser desligado;
    se a leitura nao corresponder a um dos perfis, o ajuste e recusado.
@@ -26,5 +26,5 @@ Programa base LaserGRBL 7.14.1, licenca GPLv3 ou posterior.
 Codigo-fonte original correspondente:
 https://github.com/Adonias864/zeusdraw/releases/tag/v0.59.0.8
 Patch e receita de compilacao disponiveis em:
-https://github.com/Adonias864/zeusdraw/releases/tag/zeuslaser-perfis-v1.0.0
+https://github.com/Adonias864/zeusdraw/releases/tag/zeuslaser-perfis-v1.0.1
 Nao foi ensaiado na sua maquina fisica.

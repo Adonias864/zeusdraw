@@ -1,11 +1,12 @@
 --- a/LaserGRBL/MainForm.cs
 +++ b/LaserGRBL/MainForm.cs
-@@ -31,6 +31,12 @@
+@@ -31,6 +31,13 @@
  		private bool PromptForWiFiShown;
  		private readonly string[] args;
  		private readonly List<ToolStripMenuItem> mLineWidthMenu;
 +        private string zeusPendingPng;
-+        private decimal zeusMesa, zeusRolete, zeusSelected;
++        private const decimal zeusMesa = 80m, zeusRolete = 57.866m;
++        private decimal zeusSelected;
 +        private string zeusMode;
 +        private bool zeusApplying, zeusSelecting;
 +        private bool zeusFailed;
@@ -13,7 +14,7 @@
  
  
          public MainForm()
-@@ -78,6 +84,9 @@
+@@ -78,6 +85,9 @@
  			else
  				Core = new GrblCore(this, PreviewForm, JogForm);
  			ExceptionManager.Core = Core;
@@ -23,7 +24,7 @@
  
  			if (true) //use multi instance trigger
  			{
-@@ -349,7 +358,13 @@
+@@ -349,13 +359,100 @@
  					else
  					{
  						if (Core.CanLoadNewFile)
@@ -38,10 +39,10 @@
  						else
  							MessageBox.Show(Strings.MsgboxCannotOpenFileNow);
  					}
-@@ -357,6 +372,96 @@
+ 				}
  			}
  		}
- 
++
 +        // The transfer from ZeusDraw opens this executable with a PNG path.
 +        // Do not write a controller setting until the operator selects a profile.
 +        private void ChooseZeusMode(string filename)
@@ -59,34 +60,25 @@
 +                dialog.StartPosition = FormStartPosition.CenterParent;
 +                dialog.FormBorderStyle = FormBorderStyle.FixedDialog;
 +                dialog.MinimizeBox = dialog.MaximizeBox = false;
-+                dialog.ClientSize = new Size(420, 252);
++                dialog.ClientSize = new Size(420, 176);
 +                dialog.AutoScaleMode = AutoScaleMode.Dpi;
 +                dialog.Font = new Font("Segoe UI", 10);
 +                dialog.BackColor = Color.FromArgb(245, 247, 250);
 +
 +                System.Windows.Forms.Label heading = new System.Windows.Forms.Label { Text = "Onde você vai gravar?", Font = new Font("Segoe UI", 15, FontStyle.Bold), AutoSize = true, Location = new Point(20, 17) };
-+                System.Windows.Forms.Label explanation = new System.Windows.Forms.Label { Text = "Confira se o eixo Y está na mesa ou no rolete e use os valores calibrados ($101).", Location = new Point(20, 50), Size = new Size(380, 48) };
-+                System.Windows.Forms.NumericUpDown mesa = new System.Windows.Forms.NumericUpDown { DecimalPlaces = 3, Minimum = 1, Maximum = 10000, Increment = 0.001m, Location = new Point(20, 105), Width = 180, Value = Math.Max(1m, Math.Min(10000m, Settings.GetObject("Zeus profile table Y", 80m))) };
-+                System.Windows.Forms.NumericUpDown rolete = new System.Windows.Forms.NumericUpDown { DecimalPlaces = 3, Minimum = 1, Maximum = 10000, Increment = 0.001m, Location = new Point(220, 105), Width = 180, Value = Math.Max(1m, Math.Min(10000m, Settings.GetObject("Zeus profile roller Y", 57.866m))) };
-+                System.Windows.Forms.Button table = new System.Windows.Forms.Button { Text = "MESA PLANA", Location = new Point(20, 139), Size = new Size(180, 45), FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(35, 77, 160), ForeColor = Color.White };
-+                System.Windows.Forms.Button roller = new System.Windows.Forms.Button { Text = "ROLETE", Location = new Point(220, 139), Size = new Size(180, 45), FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(22, 109, 102), ForeColor = Color.White };
-+                System.Windows.Forms.Button cancel = new System.Windows.Forms.Button { Text = "Cancelar", DialogResult = DialogResult.Cancel, Location = new Point(300, 204), Size = new Size(100, 31) };
-+                System.Windows.Forms.Label note = new System.Windows.Forms.Label { Text = "Sem iniciar a gravação.", AutoSize = true, Location = new Point(20, 210) };
++                System.Windows.Forms.Label explanation = new System.Windows.Forms.Label { Text = "Escolha o equipamento que está conectado ao eixo Y.", Location = new Point(20, 50), Size = new Size(380, 48) };
++                System.Windows.Forms.Button table = new System.Windows.Forms.Button { Text = "MESA PLANA", Location = new Point(20, 105), Size = new Size(180, 45), FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(35, 77, 160), ForeColor = Color.White };
++                System.Windows.Forms.Button roller = new System.Windows.Forms.Button { Text = "ROLETE", Location = new Point(220, 105), Size = new Size(180, 45), FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(22, 109, 102), ForeColor = Color.White };
 +                table.Click += delegate { dialog.Tag = "Mesa"; dialog.DialogResult = DialogResult.OK; };
 +                roller.Click += delegate { dialog.Tag = "Rolete"; dialog.DialogResult = DialogResult.OK; };
-+                dialog.CancelButton = cancel;
-+                dialog.Controls.AddRange(new System.Windows.Forms.Control[] { heading, explanation, mesa, rolete, table, roller, cancel, note });
++                dialog.Controls.AddRange(new System.Windows.Forms.Control[] { heading, explanation, table, roller });
 +                DialogResult result;
 +                zeusSelecting = true;
 +                try { result = dialog.ShowDialog(this); }
 +                finally { zeusSelecting = false; }
 +                if (result != DialogResult.OK) return;
-+                zeusMesa = mesa.Value;
-+                zeusRolete = rolete.Value;
 +                zeusMode = (string)dialog.Tag;
 +                zeusSelected = zeusMode == "Mesa" ? zeusMesa : zeusRolete;
-+                Settings.SetObject("Zeus profile table Y", zeusMesa);
-+                Settings.SetObject("Zeus profile roller Y", zeusRolete);
 +            }
 +
 +            zeusPendingPng = filename;
@@ -131,11 +123,10 @@
 +            }
 +            finally { zeusApplying = false; }
 +        }
-+
+ 
  		private void ManageMessage()
  		{
- 			try
-@@ -422,6 +527,11 @@
+@@ -422,6 +519,11 @@
  			if (!Core.IsConnected && PrevConnected)
  			{
  				LaserLifeHandler.OnDisconnect();
@@ -147,7 +138,7 @@
  			}
  
  			PrevConnected = Core.IsConnected;
-@@ -452,6 +562,7 @@
+@@ -452,6 +554,7 @@
  			PreviewForm.TimerUpdate();
  			JogForm.Enabled = Core.JogEnabled;
  			PromptForWiFi();
