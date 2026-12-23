@@ -34,7 +34,13 @@ jobs:
           $f=[System.IO.File]::Create((Join-Path (Get-Location) "zeus.ico"))
           $icon.Save($f); $f.Dispose()
           $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-          & $csc /nologo /target:winexe /platform:x64 /optimize+ /win32icon:zeus.ico /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:ZeusDraw-Instalador-Completo.exe /resource:base.exe,ZeusBase /resource:plugin/LaserGRBL.exe,ZeusPlugin /resource:fonte.tar.gz,ZeusFonte atualizador/InstaladorCompleto.cs
+          $code=(Resolve-Path "atualizador/InstaladorCompleto.cs").Path
+          $base=(Resolve-Path "base.exe").Path
+          $plugin=(Resolve-Path "plugin/LaserGRBL.exe").Path
+          $source=(Resolve-Path "fonte.tar.gz").Path
+          $iconPath=(Resolve-Path "zeus.ico").Path
+          $out=Join-Path (Get-Location) "ZeusDraw-Instalador-Completo.exe"
+          & $csc /nologo /target:winexe /platform:x64 /optimize+ "/win32icon:$iconPath" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "/out:$out" "/resource:$base,ZeusBase" "/resource:$plugin,ZeusPlugin" "/resource:$source,ZeusFonte" "$code"
           if ($LASTEXITCODE) { throw "Falha na compilacao" }
       - name: Verificar instalacao limpa e reinstalacao sem abrir o laser
         shell: pwsh
